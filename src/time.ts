@@ -28,13 +28,31 @@ export function missed(after: Wake, before: Wake) {
   return result;
 }
 
-export function nextWake(now: Date) {
+// Keep logical slot IDs stable for the baton, order deduplication and health.
+type SessionTimes = { date: string; open: string; close: string };
+export function wakeTimes(now: Date, session?: SessionTimes | null) {
+  const times = scheduledSlots.map(slot => ({ slot, time: slot as string }));
+  if (!session || session.date !== newYork(now).date) return times;
+  const open = +nyInstant(session.date, session.open), close = +nyInstant(session.date, session.close);
+  const quarter = 15 * 60_000, buffer = 2 * 60_000;
+  const first = open + 2 * quarter + buffer;
+  const last = open + Math.floor((close - open - 2 * quarter) / quarter) * quarter + buffer;
+  if (!Number.isFinite(first) || !Number.isFinite(last)) return times;
+  const morning = rome(new Date(first)).time;
+  const evening = rome(new Date(last)).time;
+  if (Number.isFinite(first) && first < close - quarter && morning > "12:30" && morning < "18:30")
+    times.find(x => x.slot === "15:40")!.time = morning;
+  // Do not move the last check before or next to the retained middle check on a short session.
+  if (Number.isFinite(last) && last > first && last < close - quarter && evening >= "18:45" && evening <= "21:40")
+    times.find(x => x.slot === "21:40")!.time = evening;
+  return times;
+}
+
+export function nextWake(now: Date, session?: SessionTimes | null) {
   const { date, time } = rome(now);
-  const next = scheduledSlots.find(slot => slot > time);
-  if (next) return `${date} ${next}`;
-  const tomorrow = new Date(date + "T00:00:00Z");
-  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-  return `${tomorrow.toISOString().slice(0, 10)} 09:00`;
+  const next = wakeTimes(now, session).find(slot => slot.time > time);
+  if (next) return `${date} ${next.time}`;
+  return `${dateOffset(date, 1)} 09:00`;
 }
 
 const nyFormat = new Intl.DateTimeFormat("en-CA", {
