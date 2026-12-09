@@ -185,3 +185,18 @@ provider:
 bun tests/fixtures/efficiency-bench.ts "$PWD"
 bun test
 ```
+
+
+### Orari automatici dei controlli d’ingresso Paper
+
+In `paper-auto`, con il calendario Alpaca della seduta disponibile, i due
+controlli automatici identificati come `15:40` e `21:40` partono con due minuti
+di margine dopo la seconda candela da 15 minuti e dopo la candela che chiude
+circa mezz’ora prima della chiusura. In una seduta ordinaria con sei ore di
+differenza fra New York e Roma, partono alle **16:02** e alle **21:32**.
+Le etichette storiche identificano le sveglie e non cambiano. Gli orari
+09:00, 12:30 e 18:30 restano invariati. In caso di chiusura anticipata,
+il controllo serale resta all’orario originario se quello anticipato è
+troppo vicino al controllo delle 18:30. Se il calendario non è disponibile,
+restano gli orari originali e i controlli di sicurezza già esistenti.
+Non cambiano le regole ORB/resistance né il limite di freschezza dei dati.

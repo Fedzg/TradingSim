@@ -1,3 +1,4 @@
+import { closeCalendar, type CloseSchedule } from "./daily-close";
 import {intradayTime} from "./bar-time";
 import { edgarUserAgent, issuers, secData, fundamentals } from "./edgar";
 import {breakerOpen, confirms, manualPermission, recordHealth, strategyAlert} from "./strategy-controls";
@@ -49,6 +50,7 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   const signalAlert = (key: string, text: string) => strategyAlert(state, entry.id, key, redact(text));
   const alerts: string[] = [];
   const simulated = broker instanceof FakeBroker;
+  const runtimeSchedule = mode === "paper-auto" && !simulated ? await state.read<CloseSchedule>(closeCalendar) : undefined;
   const brokerLabel = simulated ? "broker finto" : "Alpaca Paper";
   const lines: string[] = simulated ? ["SIMULAZIONE OFFLINE. Dati, ordini e consegne finti."] : [];
   lines.push("Modalità: "+mode);
@@ -451,7 +453,7 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   } else note("Decisione discrezionale non disponibile.");
   const toCheck = redact([decision?.planNext ?? previous?.planNext ?? "Verificare conto, posizioni e fonti.",
     ...alerts, ...[...pending].map(id => `Ricontrollare ${id} su Alpaca.`)].join("\n"));
-  note(`Piano: ${toCheck.split("\n")[0]}\nProssima sveglia: ${nextWake(new Date(Math.max(+now, Date.now())))} (ora di Roma).`);
+  note(`Piano: ${toCheck.split("\n")[0]}\nProssima sveglia: ${nextWake(new Date(Math.max(+now, Date.now())), runtimeSchedule?.session)} (ora di Roma).`);
   for (const alert of alerts) note("⚠ " + alert);
 
 

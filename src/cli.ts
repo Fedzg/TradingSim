@@ -21,7 +21,7 @@ import { run } from "./run";
 import { State } from "./state";
 import { TelegramChannel } from "./telegram";
 import { buildGoldReport, goldBriefing } from "./gold-briefing";
-import { newYork, scheduledSlots, nextWake, rome, slots, wake, type Slot } from "./time";
+import { newYork, scheduledSlots, nextWake, rome, slots, wake, wakeTimes, type Slot } from "./time";
 
 const bun = process.execPath;
 const script = import.meta.path;
@@ -68,6 +68,10 @@ function exitStatus(code: number) {
   return code;
 }
 
+async function scheduleSession() {
+  return !fake && executionMode() === "paper-auto" ? (await state.read<CloseSchedule>(closeCalendar))?.session : undefined;
+}
+
 async function status() {
   const guard = Bun.spawn(["flock", "--no-fork", "-n", "-E", "75", state.path("run.guard"), "true"]);
   const status = await guard.exited;
@@ -80,7 +84,7 @@ async function status() {
     lock: await state.read("run.lock") ?? null, ...await state.baton(), notizie: await market.cachedNews(state),
     consegna: { totale: queue.length, in_coda: eligible.length, solo_locale: pending.length - eligible.length,
       ultimo_errore: eligible.filter(x => x.error).at(-1)?.error ?? null },
-    prossima_sveglia: nextWake(new Date()),
+    prossima_sveglia: nextWake(new Date(), await scheduleSession()),
   };
   console.log(opts.redact(JSON.stringify(local, null, 2)));
   try {
@@ -140,22 +144,24 @@ async function schedule() {
   };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
-  console.log(`Scheduler attivo. Fuso Europe/Rome. Prossima sveglia ${nextWake(new Date())}. Monitoraggio notizie ogni ${interval / 1000} secondi.`);
+  console.log(`Scheduler attivo. Fuso Europe/Rome. Prossima sveglia ${nextWake(new Date(), await scheduleSession())}. Monitoraggio notizie ogni ${interval / 1000} secondi.`);
   while (!stopping) {
     const now = new Date();
     const { date, time } = rome(now);
     try {
       await state.write("health/cycle.json",{at:now.toISOString()});
-      if (slots.includes(time as Slot) && !active && lastLaunch !== date + time) {
+      const due = wakeTimes(now, await scheduleSession()).find(x => x.time === time && x.slot !== "12:30");
+      if (due && !active && lastLaunch !== date + due.slot) {
         const prior = await state.baton();
-        const entry = wake(date, time as Slot);
+        const slot = due.slot as Slot;
+        const entry = wake(date, slot);
         if (!prior.baton || prior.baton.wake.id < entry.id) {
-          const proc = child("run.guard", "_run", [...mode, "--slot", time, "--date", date]);
+          const proc = child("run.guard", "_run", [...mode, "--slot", slot, "--date", date]);
           active = proc;
-          lastLaunch = date + time;
+          lastLaunch = date + slot;
           void proc.exited.then(async code => {
             const latest=await state.baton();
-            await state.write("health/"+time.replace(":","")+".json",{date,slot:time,code,at:new Date().toISOString(),
+            await state.write("health/"+slot.replace(":","")+".json",{date,slot,scheduledTime:time,code,at:new Date().toISOString(),
               outcome:latest.baton?.wake.id===entry.id ? latest.baton.summary : undefined});
             console.log(`Sveglia ${entry.id}: processo terminato (codice ${code}).`);
             if (code === 75) lastLaunch = "";
