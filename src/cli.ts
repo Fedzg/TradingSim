@@ -123,11 +123,12 @@ async function schedule() {
   const jobs = new Set<ReturnType<typeof child>>();
   let stopping = false;
   function background(lock: string, command: string) {
+    const start = new Date();
     const proc = child(lock, command, mode);
     jobs.add(proc);
-    const launch=rome(new Date());
+    const launch=rome(start);
     void proc.exited.then(async code => {
-      if(command==="_gold") await state.write("health/1230.json",{date:launch.date,slot:"12:30",code,at:new Date().toISOString()});
+      if(command==="_gold") await state.write("health/1230.json",{date:launch.date,slot:"12:30",scheduledTime:"12:30",startedAt:start.toISOString(),code,at:new Date().toISOString()});
       jobs.delete(proc);
       if (command === "_discover") discovering = false;
       if (command === "_orders") polling = false;
@@ -156,12 +157,13 @@ async function schedule() {
         const slot = due.slot as Slot;
         const entry = wake(date, slot);
         if (!prior.baton || prior.baton.wake.id < entry.id) {
+          const start = new Date();
           const proc = child("run.guard", "_run", [...mode, "--slot", slot, "--date", date]);
           active = proc;
           lastLaunch = date + slot;
           void proc.exited.then(async code => {
             const latest=await state.baton();
-            await state.write("health/"+slot.replace(":","")+".json",{date,slot,scheduledTime:time,code,at:new Date().toISOString(),
+            await state.write("health/"+slot.replace(":","")+".json",{date,slot,scheduledTime:due.time,startedAt:start.toISOString(),code,at:new Date().toISOString(),
               outcome:latest.baton?.wake.id===entry.id ? latest.baton.summary : undefined});
             console.log(`Sveglia ${entry.id}: processo terminato (codice ${code}).`);
             if (code === 75) lastLaunch = "";

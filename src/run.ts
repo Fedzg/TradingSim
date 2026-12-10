@@ -531,7 +531,7 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   }
   const event = `${entry.id}-${crypto.randomUUID()}.json`;
   await state.write(`history/${event}`, baton);
-  await state.write(`logs/${event}`, { run: entry.id, report: baton.report, diagnostics, entryBlocks: entryBlocks.map(redact), filterBlock: entryBlocked ? redact(entryBlocked) : undefined, alerts: alerts.map(redact), technical: details.map(row => redact(row.full)) });
+  await state.write(`logs/${event}`, { run: entry.id, recordedAt: new Date().toISOString(), report: baton.report, diagnostics, entryBlocks: entryBlocks.map(redact), filterBlock: entryBlocked ? redact(entryBlocked) : undefined, alerts: alerts.map(redact), technical: details.map(row => redact(row.full)) });
   await enqueue(state, entry.id, "resoconto", redact(report), entry.id, "wake-report");
   const scenarios = chartAnalysis && chartScenarios(chartAnalysis, charts, now);
   if (scenarios) await enqueue(state, entry.id, "scenario-grafici", redact(scenarios), entry.id);
