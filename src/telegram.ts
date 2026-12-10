@@ -3,18 +3,21 @@ import { PermanentDeliveryFailure, DeliveryUnknown, RetryDelivery, type Channel,
 
 const titles = {
   strategia: "Strategia Paper",
-  gold: "Gold & Futures",
-  chiusura: "Riepilogo chiusura USA",
+  gold: "Oro, futures e macro",
+  chiusura: "Chiusura USA",
   resoconto: "Resoconto",
   mercato: "Mercato da monitorare",
   notizia: "Notizia rilevante",
   "notizia-operativa": "Notizia con possibile impatto Paper",
   "scenario-grafici": "Scenari di rialzo e ribasso",
-  ordine: "Aggiornamento ordine Paper",
+  ordine: "Ordine simulato",
   allarmi: "Allarmi",
   watchlist: "Watchlist",
 };
 
+const sections = new Set(["IN BREVE", "MERCATO", "INDICI", "FOREX", "CRIPTO", "NOTIZIE", "MOTIVAZIONE",
+  "ESITO", "OPERAZIONI", "PERCHÉ", "PROSSIMO CONTROLLO", "POSIZIONI", "ORDINI", "SCENARI", "RISCHI", "Esito della sveglia", "Sessione USA", "Segnali da monitorare",
+  "GOLD", "MATERIE PRIME", "FOREX E MACRO", "Solo informativo · nessun ordine previsto", "Conto Paper", "Ordini Paper attivi", "Notizie con possibile impatto Paper", "Filtri più frequenti (titolo × strategia)"]);
 const escapeHtml=(value:string)=>value.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 
 function splitTelegramText(text: string) {
@@ -53,7 +56,8 @@ export class TelegramChannel implements Channel {
       const body=html ? parts[i].split("\n").map(line=>{
         const value=line.trim();
         if(value.startsWith("https://") && URL.canParse(value) && !/\s/.test(value)) return '<a href="'+escapeHtml(value)+'">Fonte · '+escapeHtml(new URL(value).hostname)+'</a>';
-        return escapeHtml(line);
+        const safe = escapeHtml(line);
+        return sections.has(value) ? "<b>"+safe+"</b>" : safe;
       }).join("\n") : parts[i];
       await this.sendText((html?"<b>"+escapeHtml(header+page)+"</b>":header+page)+"\n\n"+body,html);
       await checkpoint(i + 1);

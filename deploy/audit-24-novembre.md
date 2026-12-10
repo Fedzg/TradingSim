@@ -24,3 +24,9 @@ Le richieste dal cloud a FRED, Yahoo Finance ed EDGAR sono state bloccate dal pr
 4. Su una copia offline del volume di stato eseguire python deploy/archive-index.py COPIA_STATO NUOVA_CARTELLA_BACKUP. Rieseguirlo per verificare tutti gli hash. backup contiene gli originali. Il manifest è un indice separato che non decide quali record inviare.
 5. Verificare l’immagine candidata in isolamento. Prima dell’avvio operativo confrontare modalità, credenziali montate, intenti, identità broker e checkpoint con la copia. Controllare prima i record DELIVERY_UNKNOWN su Telegram.
 6. Per rollback fermare la candidata e riconciliare eventuali ordini registrati dopo il backup. Ripristinare i volumi su destinazioni temporanee e verificarli contro il manifest prima di scegliere i volumi operativi. Ripartire con il digest precedente e un solo scheduler. Un ripristino cieco del vecchio stato può perdere gli intenti successivi al backup.
+
+### Versione nelle notifiche
+
+Il numero di revisione è quello registrato quando il messaggio viene creato, non quello del processo che lo invia. Le notifiche di build ordinarie senza metadati indicano «revisione non registrata»; i messaggi storici non vengono rietichettati con la versione attuale.
+
+Per una build riproducibile, usare `python3 deploy/build-versioned.py SHA_COMPLETO` e distribuire l'immagine stampata dallo script. Per una build offline su KickPi che riutilizza un'immagine base, esportare **l'intero albero sorgente** del commit verificato in una directory temporanea, poi eseguire `python3 deploy/stamp-build-identity.py DIRECTORY_TEMPORANEA SHA_COMPLETO` prima di copiare `src/` nell'immagine; impostare la stessa revisione in `org.opencontainers.image.revision`. Non usare lo SHA della base o del checkout locale se non coincide con i sorgenti copiati. Prima del rollout, verificare che la revisione OCI coincida con `commit` in `/app/src/build-identity.json`.

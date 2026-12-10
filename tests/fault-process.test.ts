@@ -449,7 +449,7 @@ for (const [fault, expected, notifications] of [
     const report = (await f.state.read<Message>("fake-chat/" + name))!.text;
     const reports = (await f.messages()).filter(message => message?.kind === "resoconto");
     expect(reports).toHaveLength(1);
-    for (const part of ["15:40 · Europe/Rome", "Esito della sveglia", "Ordini Paper attivi", "Notizie con possibile impatto Paper", ...expected]) {
+    for (const part of ["· Europe/Rome", "Esito della sveglia", "Ordini Paper attivi", "Notizie con possibile impatto Paper", ...expected]) {
       expect(report).toContain(part);
     }
     if (fault === "accepted") expect(report).not.toContain("acquistato:");

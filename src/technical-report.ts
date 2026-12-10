@@ -29,8 +29,10 @@ export function technicalDetails(series: Series, idea: Charts["ideas"][number], 
   const confirmed = bearish ? last.c < levels.support : last.c > levels.resistance;
   const reason = !recent ? "dato datato per confermare il segnale" : confirmed ?
     "livello superato alla chiusura della candela" : bearish ? "supporto non rotto" : "rottura della resistenza non confermata";
+  const mobile = recent && confirmed ? `Livello confermato: ${confirmation}` :
+    `${reason}. Attesa: ${confirmation}`;
   return {
-    short: `${base} · ${reason}. Attesa: ${confirmation}.`,
+    short: `${base} · ${mobile}.`,
     full: `${base}. Supporto ${levels.support}, resistenza ${levels.resistance}. ${reason}. Conferma: ${confirmation}. Invalidazione: ${invalidation}.`,
   };
 }

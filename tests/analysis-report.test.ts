@@ -9,6 +9,8 @@ import { analyzeWakeNews, verifyEvents } from "../src/event-news";
 import { fakeCharts, Market } from "../src/market";
 import { briefingSession, sessionCandles } from "../src/market-session";
 import { run } from "../src/run";
+import { technicalDetails } from "../src/technical-report";
+import { paperAccount } from "../src/paper-summary";
 import { State } from "../src/state";
 import { nyInstant, rome, wake } from "../src/time";
 import { outboxId, type Message } from "../src/chat";
@@ -183,4 +185,26 @@ test("chiusura anticipata in sola lettura, eseguiti di oggi e deduplica dopo ria
   expect(await restarted.list("outbox")).toEqual([key]);
   expect((await restarted.read<Message>("outbox/" + key))?.attempts).toBe(1);
   expect(await restarted.read("fake-broker.json")).toEqual([order]);
+});
+
+test("il report mobile non presenta un livello già confermato come ancora in attesa", () => {
+  const now = new Date("2026-12-10T17:31:00Z");
+  const series = { symbol: "SPY", source: "Alpaca IEX", updated: now.toISOString(), intervals: {
+    "15Min": Array.from({length: 6}, (_, i) => candle(
+      new Date(Date.parse("2026-12-10T16:00:00Z") + i * 900_000).toISOString(),
+      i === 5 ? 79 : 81, 82,
+    )).map((bar, i) => i === 5 ? {...bar, l: 78} : bar),
+  }};
+  const idea = {symbol: "SPY", horizon: "15 minuti" as const, bias: "ribassista" as const};
+  const confirmed = technicalDetails(series, idea as Parameters<typeof technicalDetails>[1], now);
+  expect(confirmed.short).toContain("Livello confermato: chiusura sotto il supporto 80");
+  expect(confirmed.short).not.toContain("Attesa:");
+  const stale = technicalDetails(series, idea as Parameters<typeof technicalDetails>[1], new Date("2026-12-10T18:31:00Z"));
+  expect(stale.short).toContain("Attesa: chiusura sotto il supporto 80");
+});
+
+test("l'orario Alpaca viene esposto una sola volta e convertito in ora di Roma", () => {
+  const display = paperAccount({clock:{is_open:true,timestamp:"2026-12-10T12:30:18-05:00"},
+    account:{equity:"1000",last_equity:"1000",cash:"1000",buying_power:"1000",trading_blocked:false},positions:[]});
+  expect(display[0]).toBe("Alpaca Paper verificato · 10/12/2026, 18:30 (Roma)");
 });

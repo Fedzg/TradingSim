@@ -21,7 +21,7 @@ import { miniChart, type Market, type News, type Series } from "./market";
 import { limitFor, risk, stops, terminal, ticketFor, trading } from "./risk";
 import { type Baton, type RunLock, State } from "./state";
 import { orderStatus, wakeReport } from "./wake-report";
-import { dateOffset, missed, newYork, nextWake, type Wake } from "./time";
+import { dateOffset, missed, newYork, nextWake, rome, type Wake } from "./time";
 
 type Inputs = { state: State; broker: Broker; agents: Agents; market: Market; redact: (s: string) => string };
 
@@ -55,8 +55,9 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   const lines: string[] = simulated ? ["SIMULAZIONE OFFLINE. Dati, ordini e consegne finti."] : [];
   lines.push("Modalità: "+mode);
   const reasons: string[] = [];
+  const reportIssues: string[] = [];
   const explain = (reason: string) => { reasons.push(reason); note(reason); };
-  const reportIssue = (reason: string) => { reasons.push(reason); alerts.push(reason); };
+  const reportIssue = (reason: string) => { reasons.push(reason); reportIssues.push(reason); alerts.push(reason); };
   const pending = new Set<string>();
   const unresolved = new Set<string>();
   const uncertainSymbols = new Set<string>();
@@ -351,15 +352,22 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   }
 
   const diagnostics:{symbol:string;strategy:string;timeframe:string;at:string;bar:unknown;reason:string;plan:Plan|null;theoreticalQty:number|null}[]=[];
+  const alertReason = () => unresolved.size || interrupted || warning
+    ? "Ingressi sospesi: verifica degli ordini precedenti incompleta."
+    : "Ingressi sospesi: " + (alerts[0] ?? "controlli incompleti.");
   const plans=new Map<string,Plan>();
+  let entryBlocked: string | undefined;
   if(mode!=="legacy" && snapshot && decision){
     decision={...decision,orders:[]};
     try {
       const date=newYork(now).date;
       const day=(await broker.calendar(date,date))[0];
-      if(!day || !snapshot.clock.is_open || !trading(entry,snapshot)) explain("Sessione di ingresso chiusa.");
-      else if(suspended) explain("Circuit breaker attivo per la seduta USA.");
-      else if(newsError || warning || interrupted || unresolved.size || alerts.length) explain("Ingressi sospesi: dati o riconciliazione incompleti.");
+      if(!day) explain(entryBlocked = "Calendario Alpaca non verificato.");
+      else if(!snapshot.clock.is_open || !trading(entry,snapshot)) explain("Sessione di ingresso chiusa.");
+      else if(suspended) explain(entryBlocked = "Protezione automatica attiva: nuovi ingressi sospesi.");
+      else if(newsError || warning || interrupted || unresolved.size || alerts.length) explain(entryBlocked =
+        newsError ? "Ingressi sospesi: notizie non aggiornate o non verificabili." :
+          alertReason());
       else {
         briefingSession([day],snapshot.clock,now);
         for(const chart of charts){
@@ -389,6 +397,7 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
           explain(reason);
         }
         if(!plans.size) explain("Nessun ingresso autorizzato su candela confermata.");
+        if(!diagnostics.length) entryBlocked = "Nessuna valutazione di ingresso disponibile.";
       }
     } catch(e){decision.orders=[];reportIssue("Circuit breaker strategia: "+errorText(e));}
   }
@@ -482,7 +491,13 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   const snapshotAge = Math.abs(Date.now() - Date.parse(snapshot?.clock.timestamp ?? ""));
   const account = paperAccount(ordersVerified && snapshotAge <= 5 * 60_000 ? snapshot : undefined,
     accountError ?? (ordersVerified ? "Timestamp Alpaca non recente." : undefined));
-  const report = wakeReport({ entry, simulated, outcomes, reasons, active, activeError, technical, session, account,
+  const noPlan = diagnostics.length > 0 && diagnostics.every(item => !item.plan);
+  const assessment = entry.slot === "09:00" ? undefined :
+    snapshot?.clock.is_open === false ? "Mercato chiuso: nessun ingresso previsto." :
+    !outcomes.length ? reportIssues[0] ?? entryBlocked ??
+      (noPlan ? "Nessun segnale ha superato i filtri di ingresso." : undefined) : undefined;
+  const report = wakeReport({ entry, actualTime: rome(now), simulated, outcomes, reasons,
+    assessment, signalChecks: noPlan ? diagnostics : [], active, activeError, technical, session, account,
     events: newsError ? [] : paperEvents, newsError, charts: details });
   const baton: Baton = { wake: entry, savedAt: new Date().toISOString(), planNext: toCheck, report: lines.join("\n"),
     pending: [...pending], summary: { reasons: reasons.map(redact), alerts: alerts.map(redact) } };
