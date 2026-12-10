@@ -209,8 +209,8 @@ test("Telegram riprende dalla parte rimasta in coda dopo un limite di invio", as
   expect(sent).toHaveLength(3);
   expect(sent[2]).toEqual(sent[1]);
   expect(sent[0]).toMatchObject({ chat_id: "123456", link_preview_options: { is_disabled: true } });
-  expect(sent[0].text).toStartWith("TradingSim · Resoconto (1/2)");
-  expect(sent[1].text).toStartWith("TradingSim · Resoconto (2/2)");
+  expect(sent[0].text).toStartWith("<b>TradingSim · Resoconto (1/2)</b>");
+  expect(sent[1].text).toStartWith("<b>TradingSim · Resoconto (2/2)</b>");
   expect(sent.every(message => message.text.length <= 4096)).toBe(true);
   expect((await f.messages())[0]?.delivered).toBeDefined();
 });

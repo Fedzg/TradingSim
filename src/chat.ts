@@ -18,6 +18,7 @@ export type Message = {
   error?: string;
   partsSent?: number;
   telegramLayout?: 2;
+  telegramPresentation?: 1;
   notification?: "strategy-alert" | "order" | "watchlist-addition" | "wake-report" | "daily-close" | "gold-report";
   retryAt?: string;
 };
@@ -50,8 +51,8 @@ export async function enqueue(state: State, run: string, kind: Kind, content: st
     : outboxId(kind, dedupeKey);
   const path = `outbox/${id}.json`;
   if (dedupeKey !== undefined && await state.read<Message>(path)) return;
-  const mobile=notification ? mobileReport(kind,content) : undefined;
-  await state.write(path, { id, kind, ...(mobile ? {mobileText:mobile,summarized:mobile!==content}:{}), text: (notification === "wake-report" || notification === "daily-close" || notification === "gold-report") ? content : `run ${run}\n${content}`, deliveryStatus: notification ? "QUEUED" : "LOCAL_ONLY", deliveryReason: notification ? "Evento con politica di invio" : "Archivio locale secondo la politica di notifica", queuedAt: new Date().toISOString(), notification }, dedupeKey !== undefined);
+  const mobile=mobileReport(kind,content);
+  await state.write(path, { id, kind, ...(mobile ? {mobileText:mobile,telegramPresentation:1,summarized:mobile!==content}:{}), text: (notification === "wake-report" || notification === "daily-close" || notification === "gold-report") ? content : `run ${run}\n${content}`, deliveryStatus: notification ? "QUEUED" : "LOCAL_ONLY", deliveryReason: notification ? "Evento con politica di invio" : "Archivio locale secondo la politica di notifica", queuedAt: new Date().toISOString(), notification }, dedupeKey !== undefined);
 }
 
 export async function flush(state: State, channel: Channel, now?: Date, select?: (message: Message) => Promise<Message | undefined>) {

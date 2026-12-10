@@ -1,3 +1,4 @@
+import { mobileReport } from "./mobile-report";
 import { FakeBroker, type Broker, type BrokerOrder, type Intent } from "./broker";
 import { enqueue, flush, outboxId, type Channel, type Message } from "./chat";
 import { terminal } from "./risk";
@@ -66,7 +67,14 @@ export async function notificationSelector(state: State, redact: (text: string) 
     const order = { client_order_id: id, symbol: intent.order.symbol, side: intent.order.side, qty, filled_qty, status, limit_price: null };
     if (outboxId("ordine", orderKey(order)) !== message.id) return;
     const text = orderText(order, intent, source);
-    if (text) return { ...message, text: redact(text), notification: "order" };
+    if (text) {
+      const canonical = redact(text);
+      const unsent = !message.partsSent && message.telegramLayout === undefined;
+      // The persisted raw legacy record has no reason. Generate from the joined
+      // intent before the first page; never replace the view used for a retry.
+      return { ...message, text: canonical, notification: "order",
+        ...(unsent ? {mobileText: mobileReport("ordine", canonical), telegramPresentation: 1 as const} : {}) };
+    }
   };
 }
 
