@@ -1,4 +1,5 @@
 import {footer} from "./version";
+import {mobileReport} from "./mobile-report";
 import { PermanentDeliveryFailure, DeliveryUnknown, RetryDelivery, type Channel, type Message } from "./chat";
 
 const titles = {
@@ -18,6 +19,9 @@ const titles = {
 const sections = new Set(["IN BREVE", "MERCATO", "INDICI", "FOREX", "CRIPTO", "NOTIZIE", "MOTIVAZIONE",
   "ESITO", "OPERAZIONI", "PERCHÉ", "PROSSIMO CONTROLLO", "POSIZIONI", "ORDINI", "SCENARI", "RISCHI", "Esito della sveglia", "Sessione USA", "Segnali da monitorare",
   "GOLD", "MATERIE PRIME", "FOREX E MACRO", "Solo informativo · nessun ordine previsto", "Conto Paper", "Ordini Paper attivi", "Notizie con possibile impatto Paper", "Filtri d’ingresso", "Ordini bloccati prima dell’invio"]);
+const modernSections = new Set(["Operazioni Paper della giornata", "Conto e posizioni Paper",
+  "Decisioni e problemi registrati fino al riepilogo", "Aggiunto alla watchlist. Solo monitoraggio."]);
+const resultLine = /^(Stato: |Breakout confermato: |Ingresso bloccato dai limiti|Approvato dal revisore: |Respinto dal revisore: |↑ Possibile rialzo|↓ Possibile ribasso)/u;
 const escapeHtml=(value:string)=>value.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 
 function splitTelegramText(text: string) {
@@ -79,7 +83,16 @@ export class TelegramChannel implements Channel {
   constructor(private token: string, private chatId: string, private request = fetch) {}
 
   async send(message: Message, checkpoint: (partsSent: number) => Promise<void>) {
-    const header = message.kind ? `TradingSim · ${titles[message.kind]}` : "TradingSim";
+    const header = message.kind && Object.hasOwn(titles, message.kind) ? `TradingSim · ${titles[message.kind]}` : "TradingSim";
+    if (message.mobileText === undefined && !message.partsSent && message.telegramLayout === undefined) {
+      // Legacy/direct messages without a stored mobile view can opt in before the
+      // first page, but never regenerate a view for an existing retry/checkpoint.
+      const fresh = mobileReport(message.kind, message.text);
+      if (fresh && fresh !== message.text) {
+        message.mobileText = fresh;
+        message.telegramPresentation = 1;
+      }
+    }
     const parts = telegramParts(message);
     for (let i = message.partsSent ?? 0; i < parts.length; i++) {
       const page = parts.length > 1 ? ` (${i + 1}/${parts.length})` : "";
@@ -88,7 +101,9 @@ export class TelegramChannel implements Channel {
         const value=line.trim();
         if(value.startsWith("https://") && URL.canParse(value) && !/\s/.test(value)) return '<a href="'+escapeHtml(value)+'">Fonte · '+escapeHtml(new URL(value).hostname)+'</a>';
         const safe = escapeHtml(line);
-        return sections.has(value) ? "<b>"+safe+"</b>" : safe;
+        const highlighted = sections.has(value) ||
+          (message.telegramPresentation === 1 && (modernSections.has(value) || resultLine.test(value)));
+        return highlighted ? "<b>"+safe+"</b>" : safe;
       }).join("\n") : parts[i];
       await this.sendText((html?"<b>"+escapeHtml(header+page)+"</b>":header+page)+"\n\n"+body,html);
       await checkpoint(i + 1);

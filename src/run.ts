@@ -397,10 +397,10 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
           if(!plan) continue;
           const qty=capacity(plan,snapshot,intents,now);
           const reason=`${plan.strategy} · ${plan.source} · candela ${plan.bar} · ingresso ${plan.entry} · stop ${plan.stop} · target 2R ${plan.targets[1]} · quantità ${qty} · perdita teorica ${(qty*(plan.entry-plan.stop)).toFixed(2)} USD · RVOL ${plan.rvol.toFixed(2)}`;
-          await signalAlert("breakout/"+plan.symbol+"/"+plan.bar, "Breakout confermato: "+reason);
+          await signalAlert("breakout/"+plan.symbol+"/"+plan.bar, "Breakout confermato: "+plan.symbol+" · "+reason);
           if(!qty){
             entryIssue(plan.symbol + " (" + plan.strategy + "): segnale valido, ingresso bloccato dai limiti di rischio o capitale.");
-            await signalAlert("budget/"+date+"/"+plan.symbol, "Ingresso bloccato dai limiti di rischio o di capitale. "+reason);
+            await signalAlert("budget/"+date+"/"+plan.symbol, "Ingresso bloccato dai limiti di rischio o di capitale: "+plan.symbol+" · "+reason);
             continue;
           }
           plans.set(chart.symbol,plan);

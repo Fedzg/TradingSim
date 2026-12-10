@@ -226,7 +226,8 @@ try {
       break;
     case "telegram-check":
       if (!telegram) throw new Error("Configura Telegram per inviare il messaggio di prova.");
-      await telegram.send({ id: "telegram-check", text: "Connessione Telegram riuscita. Questo è un messaggio di prova." }, async () => {});
+      await telegram.send({ id: "telegram-check", text: "Connessione Telegram riuscita. Questo è un messaggio di prova.",
+        mobileText: "Stato: connessione riuscita.\\nMessaggio di prova di TradingSim.", telegramPresentation: 1 }, async () => {});
       console.log("Messaggio di prova Telegram inviato.");
       break;
     case "chart-report": {
