@@ -6,8 +6,9 @@ import { FakeBroker, FakeMcp, type Intent, type Snapshot } from "../src/broker";
 import { FakeAgents, type Role } from "../src/agents";
 import { Market, type Series } from "../src/market";
 import { State } from "../src/state";
+import { outboxId, type Message } from "../src/chat";
 import { run } from "../src/run";
-import { capacity, entryPlan, executionMode, setups, type Bar } from "../src/strategies";
+import { capacity, entryPlan, executionMode, setups, type Bar, type EntryFilter } from "../src/strategies";
 import { breakerOpen, confirms, recordHealth } from "../src/strategy-controls";
 import { manageBrackets } from "../src/strategy-exits";
 import { outcome, replay } from "../src/replay";
@@ -52,6 +53,30 @@ test("ORB e resistenza richiedono candela completa, feed autorizzato, liquidità
   expect(entryPlan(chart(),{...day,close:"10:10"},now,["orb"])).toBeUndefined();
   const c=chart();c.intervals["15Min"].at(-1)!.v=2;expect(entryPlan(c,day,now,["orb"])).toBeUndefined();
 });
+test("i dettagli distinguono il primo filtro senza cambiare l’ingresso", () => {
+  function check(series:Series, at=now, strategy:"orb"|"resistance"="orb") {
+    let details:EntryFilter|undefined;
+    expect(entryPlan(series,day,at,[strategy],false,(_reason,value)=>{details=value;})).toBeUndefined();
+    return details;
+  }
+  expect(check(chart(),new Date(+now-1))).toMatchObject({code:"entry_early"});
+  const low=chart(); low.intervals["15Min"].at(-1)!.v=2000;
+  expect(check(low)).toMatchObject({code:"rvol_low",actual:1,required:">= 1,5×"});
+  expect(check(low,new Date(+now+6*60000))).toMatchObject({code:"candle_old",actual:6,required:"<= 5 min"});
+  const missingLatest=chart(); missingLatest.intervals["15Min"].at(-1)!.v=null;
+  expect(check(missingLatest)).toMatchObject({code:"rvol_latest"});
+  const missingHistory=chart(); missingHistory.intervals["15Min"].slice(0,-1).forEach(b=>{b.v=null;});
+  expect(check(missingHistory)).toMatchObject({code:"rvol_history",actual:0,required:">= 10"});
+  const turnover=chart();
+  turnover.intervals["15Min"].forEach((b,i)=>{b.v=i===turnover.intervals["15Min"].length-1?500:100;});
+  expect(check(turnover)).toMatchObject({code:"turnover_low",actual:50500,required:">= 100.000 USD"});
+  const gap = chart(); gap.intervals["15Min"].at(-1)!.t=new Date(open+q+1).toISOString();
+  expect(check(gap)).toMatchObject({code:"intraday_count",actual:1,required:">= 2"});
+  const resistance=chart(); resistance.intervals["1Day"].at(-1)!.h=102;
+  expect(entryPlan(resistance,day,now,["orb"])?.strategy).toBe("orb");
+  expect(check(resistance,now,"resistance")).toMatchObject({code:"breakout_under",actual:101,required:"> 102"});
+});
+
 test("budget aggregato, perdita giornaliera, dati del conto e spread",async()=>{
   const p=signal(),s=await new FakeBroker(state).snapshot();
   expect(capacity(p,s,[],now)).toBe(11);
@@ -62,7 +87,7 @@ test("budget aggregato, perdita giornaliera, dati del conto e spread",async()=>{
   expect(confirms(p,{bp:101,ap:102,t:now.toISOString()},+now)).toBe(false);
   expect(confirms(p,{bp:101,ap:101,t:new Date(+now-61000).toISOString()},+now)).toBe(false);
 });
-async function harness(verdict="approve"){
+async function harness(verdict="approve", series:Series[]=[chart()]){
   const args:Record<string,any>[]=[];
   const mcp=new FakeMcp(state);
   const broker=new FakeBroker(state,{call(name,params){
@@ -70,7 +95,7 @@ async function harness(verdict="approve"){
     return mcp.call(name,params);
   }});
   const market=new Market(undefined,true);
-  market.charts=async()=>[chart()];
+  market.charts=async()=>series;
   const roles:Role[]=[];
   class Analyst extends FakeAgents{
     async invoke(role:Role,input?:unknown){
@@ -93,6 +118,31 @@ test("auto Paper usa ticket revisionato e bracket MCP, rilancio senza duplicati"
     limit_price:"101",stop_loss_stop_price:"99",take_profit_limit_price:"105"});
   await h.start();expect(await h.broker.orders()).toHaveLength(1);
   expect((await state.intents())[0].plan?.strategy).toBe("orb");
+});
+test("i resoconti e i log Paper conservano il filtro di ogni titolo anche quando un altro passa",async()=>{
+  const qqq={...chart(),symbol:"QQQ"};
+  qqq.intervals["15Min"].at(-1)!.v=2000;
+  const h=await harness("reject",[chart(),qqq]); await h.start();
+  expect(h.args).toHaveLength(0);
+  const event=(await state.list("logs"))[0];
+  const log = await state.read<{diagnostics: {symbol:string;strategy:string;status:string;filter?:EntryFilter}[]}>("logs/"+event);
+  const checks=log?.diagnostics??[];
+  expect(checks).toHaveLength(16);
+  expect(checks.find(row=>row.symbol==="QQQ" && row.strategy==="orb")).toMatchObject({status:"rejected",filter:{code:"rvol_low",actual:1}});
+  expect(checks.find(row=>row.symbol==="SPY" && row.strategy==="orb")?.status).toBe("signal");
+  expect(checks.find(row=>row.symbol==="NVDA" && row.strategy==="orb")?.status).toBe("not_evaluated");
+  const report=await state.read<Message>("outbox/"+outboxId("resoconto",day.date+"-1830")+".json");
+  expect(report?.mobileText).toContain("QQQ (ORB/resistenza)");
+  expect(report?.mobileText).toContain("Volume relativo sotto soglia (rilevato 1; serve >= 1,5×).");
+  expect(report?.mobileText).toContain("Respinto dal revisore SPY buy: fixture");
+});
+test("un errore prima dei filtri espone il blocco reale, non uno scarto inventato",async()=>{
+  await state.write("fake-calendar.json",[]);
+  const h=await harness(); await h.start();
+  const report=await state.read<Message>("outbox/"+outboxId("resoconto",day.date+"-1830")+".json");
+  expect(report?.mobileText).toContain("Filtri d’ingresso\nCalendario Alpaca non verificato.");
+  expect(report?.mobileText).not.toContain("Volume relativo sotto soglia");
+  expect(h.args).toHaveLength(0);
 });
 for(const scenario of ["reject","expire","holiday","analysis-only","disallowed","missing quote","breaker"])test("Nessun invio: "+scenario,async()=>{
   const h=await harness(scenario);

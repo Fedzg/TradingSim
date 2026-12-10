@@ -151,17 +151,23 @@ test("Telegram rende leggibili le sezioni, protegge l’HTML e identifica la rev
 test("esito del controllo: orario effettivo, cause aggregate e blocco distinto dal rifiuto del broker", () => {
   const base = { entry: wake("2026-12-10", "15:40"), actualTime: { date: "2026-12-10", time: "16:02" },
     simulated: false, outcomes: [], reasons: [], active: [], events: [], charts: [], technical: [], session: [], account: [] };
+  const lowVolume = {code:"rvol_low", reason:"Volume relativo sotto soglia", actual:.82, required:">= 1,5×"};
   const rendered = wakeReport({...base, assessment: "Nessun segnale ha superato i filtri di ingresso.", signalChecks: [
-    {symbol:"SPY", strategy:"orb", reason:"Volume insufficiente"},
-    {symbol:"SPY", strategy:"orb", reason:"Volume insufficiente"},
-    {symbol:"QQQ", strategy:"orb", reason:"Volume insufficiente"},
-    {symbol:"SPY", strategy:"resistance", reason:"Rottura non confermata"},
-  ]});
+    {symbol:"SPY", strategy:"orb", status:"rejected", reason:lowVolume.reason, filter:lowVolume},
+    {symbol:"SPY", strategy:"resistance", status:"rejected", reason:lowVolume.reason, filter:lowVolume},
+    {symbol:"QQQ", strategy:"orb", status:"rejected", reason:lowVolume.reason, filter:lowVolume},
+    {symbol:"QQQ", strategy:"resistance", status:"signal", reason:"Filtro segnale superato"},
+    {symbol:"NVDA", strategy:"orb", status:"not_evaluated", reason:"Non valutato: grafico non ricevuto"},
+  ], entryBlocks: ["Respinto dal revisore QQQ buy: manca conferma"]});
   expect(rendered).toContain("10/12/2026 · 16:02 · Europe/Rome");
   expect(rendered).not.toContain("15:40");
-  expect(rendered).toContain("Volume insufficiente: 2 verifiche.");
-  expect(rendered).toContain("Rottura non confermata: 1 verifica.");
-  const technical = wakeReport({...base, assessment: "Ingressi sospesi: notizie non aggiornate o non verificabili."});
+  expect(rendered).toContain("Volume relativo sotto soglia (rilevato 0,82; serve >= 1,5×).");
+  expect(rendered).toContain("SPY (ORB/resistenza) · QQQ (ORB)");
+  expect(rendered).toContain("Filtro segnale superato\n  QQQ (resistenza)");
+  expect(rendered).toContain("Non valutato: grafico non ricevuto\n  NVDA (ORB)");
+  expect(rendered).toContain("Ordini bloccati prima dell’invio\n• Respinto dal revisore QQQ buy: manca conferma");
+  const technical = wakeReport({...base, assessment: "Ingressi sospesi: notizie non aggiornate o non verificabili.",
+    filterBlock:"Ingressi sospesi: notizie non aggiornate o non verificabili."});
   expect(technical).toContain("Nessun ordine inviato.\nIngressi sospesi: notizie non aggiornate o non verificabili.");
   expect(technical).not.toContain("Nessun segnale");
   const { intent, order } = records("SPY", "buy", "rejected", "0");

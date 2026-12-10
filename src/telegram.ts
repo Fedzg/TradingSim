@@ -17,7 +17,7 @@ const titles = {
 
 const sections = new Set(["IN BREVE", "MERCATO", "INDICI", "FOREX", "CRIPTO", "NOTIZIE", "MOTIVAZIONE",
   "ESITO", "OPERAZIONI", "PERCHÉ", "PROSSIMO CONTROLLO", "POSIZIONI", "ORDINI", "SCENARI", "RISCHI", "Esito della sveglia", "Sessione USA", "Segnali da monitorare",
-  "GOLD", "MATERIE PRIME", "FOREX E MACRO", "Solo informativo · nessun ordine previsto", "Conto Paper", "Ordini Paper attivi", "Notizie con possibile impatto Paper", "Filtri più frequenti (titolo × strategia)"]);
+  "GOLD", "MATERIE PRIME", "FOREX E MACRO", "Solo informativo · nessun ordine previsto", "Conto Paper", "Ordini Paper attivi", "Notizie con possibile impatto Paper", "Filtri d’ingresso", "Ordini bloccati prima dell’invio"]);
 const escapeHtml=(value:string)=>value.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 
 function splitTelegramText(text: string) {

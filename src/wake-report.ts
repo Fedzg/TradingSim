@@ -4,6 +4,10 @@ import type { BrokerOrder, Intent } from "./broker";
 import { terminal } from "./risk";
 import type { verifyEvents } from "./event-news";
 import type { Wake } from "./time";
+import type { EntryFilter } from "./strategies";
+
+export type SignalCheck = { reason: string; symbol: string; strategy: string;
+  status: "signal" | "rejected" | "not_evaluated"; filter?: EntryFilter };
 
 const states = new Map([
   ["new", "nuovo"], ["accepted", "accettato"], ["pending_new", "in attesa di accettazione"],
@@ -21,7 +25,9 @@ type Report = {
   entry: Wake;
   actualTime?: { date: string; time: string };
   assessment?: string;
-  signalChecks?: { reason: string; symbol: string; strategy: string }[];
+  signalChecks?: SignalCheck[];
+  entryBlocks?: string[];
+  filterBlock?: string;
   simulated: boolean;
   outcomes: Outcome[];
   reasons: string[];
@@ -58,22 +64,38 @@ function execution({ intent, observed }: Outcome, charts: Technical[], events: E
   ];
 }
 
-function commonChecks(checks: NonNullable<Report["signalChecks"]>) {
-  const counts = new Map<string, Set<string>>();
-  for (const { reason, symbol, strategy } of checks) {
-    const items = counts.get(reason) ?? new Set<string>();
-    items.add(symbol + "/" + strategy);
-    counts.set(reason, items);
-  }
-  return [...counts].sort((a,b) => b[1].size - a[1].size || a[0].localeCompare(b[0], "it"))
-    .slice(0, 2).map(([reason, items]) => `• ${short(reason, 110)}: ${items.size} ${items.size === 1 ? "verifica" : "verifiche"}.`);
+const displayValue = (value: string|number|undefined) =>
+  typeof value === "number" ? value.toLocaleString("it-IT", { maximumSignificantDigits: 9 }) : value;
+export function describeEntryFilter(filter: EntryFilter) {
+  const values = [filter.actual === undefined ? undefined : "rilevato " + displayValue(filter.actual),
+    filter.required === undefined ? undefined : "serve " + displayValue(filter.required)].filter(Boolean);
+  return filter.reason + (values.length ? " (" + values.join("; ") + ")." : ".");
 }
 
-export function wakeReport({ entry, actualTime, simulated, outcomes, reasons, assessment, signalChecks = [], active, activeError, events, newsError, charts, technical, session, account }: Report) {
+function checkedSignals(checks: SignalCheck[]) {
+  // Group by exact reason and thresholds. Different values/thresholds stay attached to their symbol.
+  const groups = new Map<string, Map<string, Set<string>>>();
+  for (const check of checks) {
+    const title = check.filter ? describeEntryFilter(check.filter) : check.reason;
+    const instruments = groups.get(title) ?? new Map<string, Set<string>>();
+    const strategies = instruments.get(check.symbol) ?? new Set<string>();
+    strategies.add(check.strategy === "orb" ? "ORB" : check.strategy === "resistance" ? "resistenza" : check.strategy);
+    instruments.set(check.symbol, strategies);
+    groups.set(title, instruments);
+  }
+  return [...groups].flatMap(([title, instruments]) => {
+    const names = [...instruments].map(([symbol, strategies]) => symbol+" ("+[...strategies].join("/")+")");
+    const rows: string[] = [];
+    for (let i=0; i<names.length; i+=4) rows.push("  " + names.slice(i,i+4).join(" · "));
+    return ["• " + title, ...rows];
+  });
+}
+
+export function wakeReport({ entry, actualTime, simulated, outcomes, reasons, assessment, signalChecks = [], entryBlocks = [], filterBlock, active, activeError, events, newsError, charts, technical, session, account }: Report) {
   const priority = (reason: string) => /^(Respinto|Limite di rischio|Revisione |Ingressi sospesi)/.test(reason) ? 1 : 0;
-  const details = [...new Set(reasons)].filter(reason => reason !== assessment)
+  const details = [...new Set(reasons)].filter(reason => reason !== assessment && !entryBlocks.includes(reason))
     .sort((a,b) => priority(b) - priority(a)).slice(0, 3).map(reason => `• ${short(reason, 240)}`);
-  const checks = !outcomes.length ? commonChecks(signalChecks) : [];
+  const checks = checkedSignals(signalChecks);
   const open = active?.filter(order => !terminal.has(order.status));
   const [year, month, day] = (actualTime?.date ?? entry.date).split("-");
   return [
@@ -83,10 +105,12 @@ export function wakeReport({ entry, actualTime, simulated, outcomes, reasons, as
     ...(outcomes.length ? [...outcomes.flatMap(order => execution(order, charts, events)), ...details] : [
       "Nessun ordine inviato.",
       ...(assessment ? [short(assessment, 260)] : []),
-      ...(checks.length ? ["Filtri più frequenti (titolo × strategia)", ...checks] : []),
-      ...(details.length ? details : !assessment && !checks.length ? ["Motivo preciso non disponibile."] : []),
+      ...(details.length ? details : !assessment && !checks.length && !entryBlocks.length ? ["Motivo preciso non disponibile."] : []),
     ]),
     "",
+    ...(filterBlock && !checks.length ? ["Filtri d’ingresso", filterBlock, ""] : []),
+    ...(checks.length ? ["Filtri d’ingresso", ...checks, ""] : []),
+    ...(entryBlocks.length ? ["Ordini bloccati prima dell’invio", ...[...new Set(entryBlocks)].map(reason => "• " + short(reason, 255)), ""] : []),
     ...(session.length ? ["Sessione USA", ...session, ""] : []),
     ...(technical.length ? ["Segnali da monitorare", ...technical.map(text => "• " + short(text, 280)), ""] : []),
     "Conto Paper",

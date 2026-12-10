@@ -2,7 +2,7 @@ import { closeCalendar, type CloseSchedule } from "./daily-close";
 import {intradayTime} from "./bar-time";
 import { edgarUserAgent, issuers, secData, fundamentals } from "./edgar";
 import {breakerOpen, confirms, manualPermission, recordHealth, strategyAlert} from "./strategy-controls";
-import {allowedStrategies,capacity,entryPlan,executionMode,setups,type Plan} from "./strategies";
+import {allowedStrategies,capacity,entryPlan,executionMode,setups,type EntryFilter,type Plan} from "./strategies";
 import {closedCandles} from "./indicators";
 import { ask, reviewOrder, type Agents, type Charts, type Decision, type NewsAnalysis } from "./agents";
 import { FakeBroker, type Broker, type BrokerOrder, type Intent, type Proposal, type Snapshot, watched, universe } from "./broker";
@@ -20,7 +20,7 @@ import { OrderRejected } from "./mcp";
 import { miniChart, type Market, type News, type Series } from "./market";
 import { limitFor, risk, stops, terminal, ticketFor, trading } from "./risk";
 import { type Baton, type RunLock, State } from "./state";
-import { orderStatus, wakeReport } from "./wake-report";
+import { describeEntryFilter, orderStatus, wakeReport, type SignalCheck } from "./wake-report";
 import { dateOffset, missed, newYork, nextWake, rome, type Wake } from "./time";
 
 type Inputs = { state: State; broker: Broker; agents: Agents; market: Market; redact: (s: string) => string };
@@ -56,6 +56,7 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   lines.push("Modalità: "+mode);
   const reasons: string[] = [];
   const reportIssues: string[] = [];
+  const entryBlocks: string[] = [];
   const explain = (reason: string) => { reasons.push(reason); note(reason); };
   const reportIssue = (reason: string) => { reasons.push(reason); reportIssues.push(reason); alerts.push(reason); };
   const pending = new Set<string>();
@@ -118,9 +119,11 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   let accountError: string | undefined;
   let newsError: string | undefined;
 
+  const entryIssue = (reason: string) => { entryBlocks.push(reason); explain(reason); };
+
   async function execute(order: Proposal, limit: number | null, approvalTicket?: string, mandatory = false, plan?:Plan) {
     const label = `${order.symbol} ${order.side} × ${order.qty}`;
-    const reject = (reason: string) => explain(`Respinto ${label}: ${reason}`);
+    const reject = (reason: string) => entryIssue(`Respinto ${label}: ${reason}`);
     const id = `${entry.id}-${order.symbol}-${order.side}`;
     if (!universe.some(symbol => symbol === order.symbol)) return reject("Simbolo fuori dall’universo operativo Alpaca Paper.");
     if(mode==="analysis-only") return reject("Modalità di sola analisi.");
@@ -162,10 +165,13 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
         const day=(await broker.calendar(date,date))[0];
         if(!day || !briefingSession([day],current.clock,instant).today) return reject("Calendario non verificato.");
         const fresh=charts.find(c=>c.symbol===order.symbol && c.source==="Alpaca IEX");
-        const checked=fresh && entryPlan(fresh,day,instant,[plan.strategy]);
+        let recheck: EntryFilter | undefined;
+        const checked=fresh && entryPlan(fresh,day,instant,[plan.strategy],false,(_reason,filter)=>{recheck=filter;});
         if(!broker.quote || !confirms(plan, await broker.quote(order.symbol), Date.now()))
           return reject("Spread, timestamp o prezzo corrente non confermano il segnale.");
-        if(JSON.stringify(checked)!==JSON.stringify(plan)) return reject("Segnale cambiato dopo revisione.");
+        if(JSON.stringify(checked)!==JSON.stringify(plan)) return reject(recheck
+          ? "Segnale non più valido dopo la revisione: " + describeEntryFilter(recheck)
+          : fresh ? "Segnale cambiato dopo revisione." : "Grafico Alpaca IEX non disponibile per il ricontrollo.");
       }
       if (!await broker.tradable(order.symbol)) return reject("Titolo non negoziabile su Alpaca Paper.");
     } catch (error) {
@@ -351,7 +357,7 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
     }
   }
 
-  const diagnostics:{symbol:string;strategy:string;timeframe:string;at:string;bar:unknown;reason:string;plan:Plan|null;theoreticalQty:number|null}[]=[];
+  const diagnostics: Array<SignalCheck & {timeframe:string;at:string;bar:unknown;plan:Plan|null;theoreticalQty:number|null}>=[];
   const alertReason = () => unresolved.size || interrupted || warning
     ? "Ingressi sospesi: verifica degli ordini precedenti incompleta."
     : "Ingressi sospesi: " + (alerts[0] ?? "controlli incompleti.");
@@ -363,21 +369,26 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
       const date=newYork(now).date;
       const day=(await broker.calendar(date,date))[0];
       if(!day) explain(entryBlocked = "Calendario Alpaca non verificato.");
-      else if(!snapshot.clock.is_open || !trading(entry,snapshot)) explain("Sessione di ingresso chiusa.");
+      else if(!snapshot.clock.is_open || !trading(entry,snapshot)) explain(entryBlocked = "Sessione di ingresso chiusa.");
       else if(suspended) explain(entryBlocked = "Protezione automatica attiva: nuovi ingressi sospesi.");
       else if(newsError || warning || interrupted || unresolved.size || alerts.length) explain(entryBlocked =
         newsError ? "Ingressi sospesi: notizie non aggiornate o non verificabili." :
           alertReason());
       else {
         briefingSession([day],snapshot.clock,now);
+        const configured = allowedStrategies();
+        const checkedSymbols = new Set<string>();
         for(const chart of charts){
           if(!universe.some(s=>s===chart.symbol)) continue;
-          const evaluations=allowedStrategies().map(strategy=>{
-            let reason:string|undefined;
-            const plan=entryPlan(chart,day,now,[strategy],false,text=>{reason=text;});
+          checkedSymbols.add(chart.symbol);
+          const evaluations=configured.map(strategy=>{
+            let filter:EntryFilter|undefined;
+            const plan=entryPlan(chart,day,now,[strategy],false,(_text,result)=>{filter=result;});
+            const reason=filter?.reason;
             const last=closedCandles(chart,"15Min",now).at(-1);
             diagnostics.push({symbol:chart.symbol,strategy,timeframe:"15Min",at:now.toISOString(),bar:last?intradayTime(last.t,chart.source,now,last.receivedAt,day):null,
-              reason:reason??"segnale confermato",plan:plan??null,theoreticalQty:plan?capacity(plan,snapshot!,intents,now):null});
+              reason:reason??(plan ? "Filtro segnale superato" : "Motivo non registrato"), filter,
+              status:plan ? "signal" : "rejected",plan:plan??null,theoreticalQty:plan?capacity(plan,snapshot!,intents,now):null});
             return {strategy,plan,reason};
           });
           for(const evaluation of evaluations)
@@ -388,7 +399,7 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
           const reason=`${plan.strategy} · ${plan.source} · candela ${plan.bar} · ingresso ${plan.entry} · stop ${plan.stop} · target 2R ${plan.targets[1]} · quantità ${qty} · perdita teorica ${(qty*(plan.entry-plan.stop)).toFixed(2)} USD · RVOL ${plan.rvol.toFixed(2)}`;
           await signalAlert("breakout/"+plan.symbol+"/"+plan.bar, "Breakout confermato: "+reason);
           if(!qty){
-            explain("Limite di rischio: "+reason);
+            entryIssue(plan.symbol + " (" + plan.strategy + "): segnale valido, ingresso bloccato dai limiti di rischio o capitale.");
             await signalAlert("budget/"+date+"/"+plan.symbol, "Ingresso bloccato dai limiti di rischio o di capitale. "+reason);
             continue;
           }
@@ -396,8 +407,15 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
           decision.orders.push({symbol:chart.symbol,side:"buy",qty,reason});
           explain(reason);
         }
+        for (const symbol of universe.filter(symbol => !checkedSymbols.has(symbol))) {
+          for (const strategy of configured) {
+            diagnostics.push({symbol,strategy,timeframe:"15Min",at:now.toISOString(),bar:null,reason:"Non valutato: grafico non ricevuto",
+              status:"not_evaluated",plan:null,theoreticalQty:null});
+          }
+        }
         if(!plans.size) explain("Nessun ingresso autorizzato su candela confermata.");
-        if(!diagnostics.length) entryBlocked = "Nessuna valutazione di ingresso disponibile.";
+        if(!configured.length) entryBlocked = "Nessuna strategia di ingresso abilitata.";
+        else if(!checkedSymbols.size) entryBlocked = "Nessun grafico ricevuto: nessun filtro di ingresso eseguito.";
       }
     } catch(e){decision.orders=[];reportIssue("Circuit breaker strategia: "+errorText(e));}
   }
@@ -424,14 +442,16 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
         const approval = await reviewOrder(agents, ticketFor(order, limit,plan), pertinent);
         if (approval.review.verdict !== "approve") {
           if(plan) await signalAlert("review/"+entry.id+"/"+plan.symbol,"Respinto dal revisore: "+plan.symbol+" · "+approval.review.reason);
-          explain(`Respinto dal revisore ${order.symbol} ${order.side}: ${approval.review.reason}`);
+          entryIssue(`Respinto dal revisore ${order.symbol} ${order.side}: ${approval.review.reason}`);
           continue;
         }
         if(plan) await signalAlert("review/"+entry.id+"/"+plan.symbol, "Approvato dal revisore: "+plan.symbol+" · "+approval.review.reason);
         note(`Approvato dal revisore ${order.symbol} ${order.side}: ${approval.review.reason}`);
         await execute(order, limit, approval.ticket,false,plan);
       } catch (error) {
-        reportIssue(`Revisione o esecuzione non completata per ${order.symbol}: ${errorText(error)}`);
+        const issue = `Revisione o esecuzione non completata per ${order.symbol}: ${errorText(error)}`;
+        entryBlocks.push(issue);
+        reportIssue(issue);
         note(`Ordine ${order.symbol} ${order.side} non confermato. Vedi l’allarme e il registro degli intenti.`);
       }
     }
@@ -491,13 +511,16 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   const snapshotAge = Math.abs(Date.now() - Date.parse(snapshot?.clock.timestamp ?? ""));
   const account = paperAccount(ordersVerified && snapshotAge <= 5 * 60_000 ? snapshot : undefined,
     accountError ?? (ordersVerified ? "Timestamp Alpaca non recente." : undefined));
-  const noPlan = diagnostics.length > 0 && diagnostics.every(item => !item.plan);
+  const noPlan = diagnostics.some(item => item.status === "rejected") && diagnostics.every(item => !item.plan);
   const assessment = entry.slot === "09:00" ? undefined :
     snapshot?.clock.is_open === false ? "Mercato chiuso: nessun ingresso previsto." :
     !outcomes.length ? reportIssues[0] ?? entryBlocked ??
       (noPlan ? "Nessun segnale ha superato i filtri di ingresso." : undefined) : undefined;
   const report = wakeReport({ entry, actualTime: rome(now), simulated, outcomes, reasons,
-    assessment, signalChecks: noPlan ? diagnostics : [], active, activeError, technical, session, account,
+    assessment, signalChecks: diagnostics, entryBlocks,
+    filterBlock: entry.slot !== "09:00" && mode !== "legacy" && !diagnostics.length
+      ? entryBlocked ?? reportIssues[0] ?? "Controllo di ingresso non eseguito; motivo non registrato." : undefined,
+    active, activeError, technical, session, account,
     events: newsError ? [] : paperEvents, newsError, charts: details });
   const baton: Baton = { wake: entry, savedAt: new Date().toISOString(), planNext: toCheck, report: lines.join("\n"),
     pending: [...pending], summary: { reasons: reasons.map(redact), alerts: alerts.map(redact) } };
@@ -508,7 +531,7 @@ async function runOnce({ state, broker, agents, market, redact }: Inputs, entry:
   }
   const event = `${entry.id}-${crypto.randomUUID()}.json`;
   await state.write(`history/${event}`, baton);
-  await state.write(`logs/${event}`, { run: entry.id, report: baton.report, diagnostics, alerts: alerts.map(redact), technical: details.map(row => redact(row.full)) });
+  await state.write(`logs/${event}`, { run: entry.id, report: baton.report, diagnostics, entryBlocks: entryBlocks.map(redact), filterBlock: entryBlocked ? redact(entryBlocked) : undefined, alerts: alerts.map(redact), technical: details.map(row => redact(row.full)) });
   await enqueue(state, entry.id, "resoconto", redact(report), entry.id, "wake-report");
   const scenarios = chartAnalysis && chartScenarios(chartAnalysis, charts, now);
   if (scenarios) await enqueue(state, entry.id, "scenario-grafici", redact(scenarios), entry.id);

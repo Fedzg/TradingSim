@@ -15,10 +15,11 @@ export function closedCandles(series: Series, interval: Interval, now: Date): Ba
   });
 }
 
-export function relativeVolume(bars: Bar[]) {
+export function relativeVolume(bars: Bar[], missing?:(kind: "history"|"latest", validSamples:number)=>void) {
   const last = bars.at(-1)?.v;
   const sample = bars.slice(-21, -1).map(bar => bar.v).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0);
-  if (sample.length < 10 || last == null || !Number.isFinite(last) || last <= 0) return null;
+  if (sample.length < 10) { missing?.("history",sample.length); return null; }
+  if (last == null || !Number.isFinite(last) || last <= 0) { missing?.("latest",sample.length); return null; }
   return last / (sample.reduce((total, v) => total + v, 0) / sample.length);
 }
 
