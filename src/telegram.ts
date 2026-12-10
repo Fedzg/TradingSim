@@ -42,6 +42,37 @@ function splitTelegramText(text: string) {
   return parts;
 }
 
+function replaceLegacyFooter(body: string, previous: string, current: string) {
+  const parts = splitTelegramText(body+"\n\n"+previous);
+  const last = parts.length - 1;
+  if (!parts[last].endsWith(previous)) throw new DeliveryUnknown("Impaginazione Telegram precedente non verificabile.");
+  parts[last] = parts[last].slice(0, -previous.length) + current;
+  return parts;
+}
+
+function telegramParts(message: Message) {
+  const body = message.mobileText ?? message.text;
+  const current = footer(message.producer);
+  if (!message.partsSent || message.telegramLayout === 2) {
+    // The outbox persists this along with the next checkpoint or delivery failure.
+    message.telegramLayout = 2;
+    return splitTelegramText(body+"\n\n"+current);
+  }
+  const commit = message.producer?.commit;
+  const short = commit?.slice(0, 7);
+  const previous = !message.producer ? "Storico legacy · commit sconosciuto" :
+    !short ? "TradingSim · build con commit sconosciuto" : "TradingSim · commit " + short;
+  const parts = replaceLegacyFooter(body, previous, current);
+  if (short) {
+    // The original sender may have been running a different commit than the producer.
+    // Resume only when both possible legacy footers give the same page boundaries.
+    const alternate = replaceLegacyFooter(body, "Storico · commit precedente " + short, current);
+    if (JSON.stringify(parts) !== JSON.stringify(alternate))
+      throw new DeliveryUnknown("Impaginazione Telegram precedente non verificabile; nessun reinvio automatico.");
+  }
+  return parts;
+}
+
 type TelegramReply = { ok?: boolean; error_code?: number; parameters?: { retry_after?: number } };
 
 export class TelegramChannel implements Channel {
@@ -49,7 +80,7 @@ export class TelegramChannel implements Channel {
 
   async send(message: Message, checkpoint: (partsSent: number) => Promise<void>) {
     const header = message.kind ? `TradingSim · ${titles[message.kind]}` : "TradingSim";
-    const parts = splitTelegramText((message.mobileText??message.text)+"\n\n"+footer(message.producer));
+    const parts = telegramParts(message);
     for (let i = message.partsSent ?? 0; i < parts.length; i++) {
       const page = parts.length > 1 ? ` (${i + 1}/${parts.length})` : "";
       const html=!!message.mobileText;

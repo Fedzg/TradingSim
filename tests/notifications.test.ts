@@ -191,3 +191,27 @@ test("briefing Oro: scopo in apertura, prezzi leggibili e incertezze intatte", a
   expect(text).not.toContain("Nessun ordine inviato");
   expect(full).toContain("PROSSIMO CONTROLLO");
 });
+
+test("Telegram conserva le pagine di una notifica parzialmente inviata con il vecchio piè di pagina", async () => {
+  const { producer } = await import("../src/version");
+  const old = "TradingSim · build con commit sconosciuto";
+  const text = "a".repeat(3900 - old.length - 1);
+  const sent: string[] = [];
+  const channel = new TelegramChannel("0:fake", "42", (async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)).text);
+    return Response.json({ ok: true });
+  }) as typeof fetch);
+  const message = { id:"parziale", kind:"resoconto" as const, text, producer:{...producer, commit:null}, partsSent:1 };
+  const checkpoints: number[] = [];
+  await channel.send(message, async part => { checkpoints.push(part); });
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain("(2/2)");
+  expect(sent[0]).toEndWith("Versione " + producer.version + " · revisione non registrata");
+  expect(checkpoints).toEqual([2]);
+
+  const prior = "abcdef0123456789abcdef0123456789abcdef01";
+  const ambiguous = "b".repeat(3900 - ("TradingSim · commit " + prior.slice(0,7)).length - 2);
+  await expect(channel.send({...message, text: ambiguous, producer:{...producer, commit:prior}}, async () => {}))
+    .rejects.toThrow("Impaginazione Telegram precedente non verificabile");
+  expect(sent).toHaveLength(1);
+});

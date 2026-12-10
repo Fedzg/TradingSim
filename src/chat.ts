@@ -17,6 +17,7 @@ export type Message = {
   attempts?: number;
   error?: string;
   partsSent?: number;
+  telegramLayout?: 2;
   notification?: "strategy-alert" | "order" | "watchlist-addition" | "wake-report" | "daily-close" | "gold-report";
   retryAt?: string;
 };
