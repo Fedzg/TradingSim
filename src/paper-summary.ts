@@ -11,8 +11,9 @@ export function paperAccount(snapshot: Pick<Snapshot, "account" | "positions" | 
   const previous = Number(account.last_equity);
   const pnl = equity - previous;
   const { date, time } = rome(new Date(clock.timestamp));
+  const [year, month, day] = date.split("-");
   return [
-    `Alpaca Paper verificato · ${date} ${time} Roma (${clock.timestamp})`,
+    `Alpaca Paper verificato · ${day}/${month}/${year}, ${time} (Roma)`,
     `Equity ${usd.format(equity)} · Liquidità ${usd.format(Number(account.cash))}`,
     `P&L giornaliero ${usd.format(pnl)}${previous > 0 ? ` (${percent.format(pnl / previous)})` : " · percentuale non disponibile"}`,
     ...(positions.length ? positions.map(position => {

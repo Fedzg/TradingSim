@@ -7,6 +7,9 @@ import { enqueue, outboxId } from "../src/chat";
 import { flushNotifications, pollOrders, queueOrder } from "../src/notifications";
 import { State } from "../src/state";
 import { TelegramChannel } from "../src/telegram";
+import { wakeReport } from "../src/wake-report";
+import { wake } from "../src/time";
+import { mobileReport } from "../src/mobile-report";
 
 const roots: string[] = [];
 const redact = (text: string) => text;
@@ -119,4 +122,102 @@ test("una risposta Telegram HTTP 200 senza esito esplicito non viene ritentata",
   expect(await state.read(`outbox/${outboxId("resoconto", "audit")}.json`)).toMatchObject({
     deliveryStatus: "DELIVERY_UNKNOWN", attempts: 1,
   });
+});
+
+// Exercise the same Telegram payload path as production, without contacting Telegram.
+test("Telegram rende leggibili le sezioni, protegge l’HTML e identifica la revisione senza ambiguità", async () => {
+  const { producer } = await import("../src/version");
+  const payloads: Array<{text: string; parse_mode?: string}> = [];
+  const channel = new TelegramChannel("0:fake", "42", (async (_url, init) => {
+    payloads.push(JSON.parse(String(init?.body)));
+    return Response.json({ ok: true });
+  }) as typeof fetch);
+  const mobileText = "ESITO\nNessun ordine Paper\n\nOPERAZIONI\nPrezzo < limite & rischio\nhttps://example.com/fonte";
+  const message = { id: "verifica", kind: "resoconto" as const, text: mobileText, mobileText };
+  await channel.send({...message, producer: {...producer, commit: null}}, async () => {});
+  expect(payloads[0].parse_mode).toBe("HTML");
+  expect(payloads[0].text).toContain("<b>TradingSim · Resoconto</b>");
+  expect(payloads[0].text).toContain("<b>ESITO</b>\nNessun ordine Paper\n\n<b>OPERAZIONI</b>");
+  expect(payloads[0].text).toContain("Prezzo &lt; limite &amp; rischio");
+  expect(payloads[0].text).toContain('<a href="https://example.com/fonte">Fonte · example.com</a>');
+  expect(payloads[0].text).toEndWith("Versione " + producer.version + " · revisione non registrata");
+  await channel.send(message, async () => {});
+  expect(payloads[1].text).toEndWith("Archivio · versione non registrata");
+  const prior = "abcdef0123456789abcdef0123456789abcdef01";
+  await channel.send({...message, producer:{...producer, commit: prior}}, async () => {});
+  expect(payloads[2].text).toEndWith("Origine del messaggio: abcdef0");
+});
+
+test("esito del controllo: orario effettivo, cause aggregate e blocco distinto dal rifiuto del broker", () => {
+  const base = { entry: wake("2026-12-10", "15:40"), actualTime: { date: "2026-12-10", time: "16:02" },
+    simulated: false, outcomes: [], reasons: [], active: [], events: [], charts: [], technical: [], session: [], account: [] };
+  const lowVolume = {code:"rvol_low", reason:"Volume relativo sotto soglia", actual:.82, required:">= 1,5×"};
+  const rendered = wakeReport({...base, assessment: "Nessun segnale ha superato i filtri di ingresso.", signalChecks: [
+    {symbol:"SPY", strategy:"orb", status:"rejected", reason:lowVolume.reason, filter:lowVolume},
+    {symbol:"SPY", strategy:"resistance", status:"rejected", reason:lowVolume.reason, filter:lowVolume},
+    {symbol:"QQQ", strategy:"orb", status:"rejected", reason:lowVolume.reason, filter:lowVolume},
+    {symbol:"QQQ", strategy:"resistance", status:"signal", reason:"Filtro segnale superato"},
+    {symbol:"NVDA", strategy:"orb", status:"not_evaluated", reason:"Non valutato: grafico non ricevuto"},
+  ], entryBlocks: ["Respinto dal revisore QQQ buy: manca conferma"]});
+  expect(rendered).toContain("10/12/2026 · 16:02 · Europe/Rome");
+  expect(rendered).not.toContain("15:40");
+  expect(rendered).toContain("Volume relativo sotto soglia (rilevato 0,82; serve >= 1,5×).");
+  expect(rendered).toContain("SPY (ORB/resistenza) · QQQ (ORB)");
+  expect(rendered).toContain("Filtro segnale superato\n  QQQ (resistenza)");
+  expect(rendered).toContain("Non valutato: grafico non ricevuto\n  NVDA (ORB)");
+  expect(rendered).toContain("Ordini bloccati prima dell’invio\n• Respinto dal revisore QQQ buy: manca conferma");
+  const technical = wakeReport({...base, assessment: "Ingressi sospesi: notizie non aggiornate o non verificabili.",
+    filterBlock:"Ingressi sospesi: notizie non aggiornate o non verificabili."});
+  expect(technical).toContain("Nessun ordine inviato.\nIngressi sospesi: notizie non aggiornate o non verificabili.");
+  expect(technical).not.toContain("Nessun segnale");
+  const { intent, order } = records("SPY", "buy", "rejected", "0");
+  const rejected = wakeReport({...base, outcomes: [{intent, observed:order}]});
+  expect(rejected).toContain("respinto dal broker, 0 eseguite");
+  expect(rejected).not.toContain("Nessun ordine inviato.");
+});
+
+test("briefing Oro: scopo in apertura, prezzi leggibili e incertezze intatte", async () => {
+  const full = [
+    "2026-12-10 · 12:30 Europe/Rome", "", "GOLD",
+    "GC · COMEX · Yahoo GCZ26.CMX · 4.500,00 USD · 2026-12-10T11:19:00Z · ritardo 10 min · aperta secondo il feed",
+    "XAU/USD · Spot OTC · goldApi.dev · 4.430,50 USD · risposta ricevuta 2026-12-10T11:29:00Z · ora della quotazione e freschezza non verificabili.",
+    "", "FOREX E MACRO", "EUR/USD · Spot OTC · quotazione non verificabile · fonte indisponibile",
+    "", "NOTIZIE", "• Federal Reserve · Fonte", "https://example.com/fed",
+    "", "PROSSIMO CONTROLLO", "Verificare nuovi prezzi.", "", "OPERAZIONI", "Nessun ordine inviato: briefing informativo.",
+  ].join("\n");
+  const text = mobileReport("gold", full);
+  expect(text.split("\n")[1]).toBe("Solo informativo · nessun ordine previsto");
+  expect(text).toContain("• GC: 4.500,00 USD");
+  expect(text).toContain("Yahoo GCZ26.CMX · COMEX");
+  expect(text).toContain("ritardo 10 min · seduta aperta (feed)");
+  expect(text).toContain("• XAU/USD: goldApi.dev · 4.430,50 USD");
+  expect(text).toContain("ora della quotazione e freschezza non verificabili");
+  expect(text).toContain("• EUR/USD: quotazione non verificabile · fonte indisponibile");
+  expect(text).toContain("https://example.com/fed");
+  expect(text).not.toContain("Nessun ordine inviato");
+  expect(full).toContain("PROSSIMO CONTROLLO");
+});
+
+test("Telegram conserva le pagine di una notifica parzialmente inviata con il vecchio piè di pagina", async () => {
+  const { producer } = await import("../src/version");
+  const old = "TradingSim · build con commit sconosciuto";
+  const text = "a".repeat(3900 - old.length - 1);
+  const sent: string[] = [];
+  const channel = new TelegramChannel("0:fake", "42", (async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)).text);
+    return Response.json({ ok: true });
+  }) as typeof fetch);
+  const message = { id:"parziale", kind:"resoconto" as const, text, producer:{...producer, commit:null}, partsSent:1 };
+  const checkpoints: number[] = [];
+  await channel.send(message, async part => { checkpoints.push(part); });
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain("(2/2)");
+  expect(sent[0]).toEndWith("Versione " + producer.version + " · revisione non registrata");
+  expect(checkpoints).toEqual([2]);
+
+  const prior = "abcdef0123456789abcdef0123456789abcdef01";
+  const ambiguous = "b".repeat(3900 - ("TradingSim · commit " + prior.slice(0,7)).length - 2);
+  await expect(channel.send({...message, text: ambiguous, producer:{...producer, commit:prior}}, async () => {}))
+    .rejects.toThrow("Impaginazione Telegram precedente non verificabile");
+  expect(sent).toHaveLength(1);
 });

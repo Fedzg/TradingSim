@@ -1,6 +1,4 @@
 """Build exactly the Git tree named by the operator, independent of working files."""
-import datetime
-import json
 import os
 import pathlib
 import subprocess
@@ -16,10 +14,7 @@ with tempfile.TemporaryDirectory() as temp:
     with tarfile.open(archive) as files:
         files.extractall(root, filter="data")
     archive.unlink()
-    path = root / "src/build-identity.json"
-    identity = json.loads(path.read_text())
-    identity.update(commit=commit, builtAt=datetime.datetime.now(datetime.timezone.utc).isoformat())
-    path.write_text(json.dumps(identity))
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("stamp-build-identity.py")), str(root), commit], check=True)
     ca = os.environ.get("TRADINGSIM_BUILD_CA")
     trust = ["--secret", "id=build-ca,src=" + ca] if ca else []
     subprocess.run(["docker", "build", *trust, "--label", "org.opencontainers.image.revision=" + commit,
