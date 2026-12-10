@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh sanitized TradingSim Paper diagnostics
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=5min
+AccuracySec=15s
+Unit=tradingsim-diagnostics.service
+
+[Install]
+WantedBy=timers.target
