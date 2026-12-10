@@ -175,6 +175,37 @@ class DockerFixture(unittest.TestCase):
             with self.assertRaisesRegex(exp.ExportError,"state_volume_mismatch"): exp.docker_snapshot()
         self.assertEqual(mocks.call_count,2)
 
+    def test_only_exact_legacy_external_volume_may_lack_labels(self):
+        def probe(name, labels, driver="local", opts=0, mount=None):
+            location = "/var/lib/docker/volumes/"+name+"/_data"
+            fields = [
+                (exp.WORKER,CONTAINER,IMAGE,"tradingsim","worker","running",None,0,"healthy","volume",name),
+                (name,driver,mount or location,*labels,opts),
+                (SHA,),
+                archive("build-identity.json", json.dumps({"commit":SHA}).encode()),
+            ]
+            payloads = [data if isinstance(data,bytes) else b"\n".join(json.dumps(item).encode() for item in data)
+                        for data in fields]
+            with patch.object(exp,"docker",side_effect=payloads):
+                worker, path = exp.docker_snapshot()
+            self.assertTrue(worker["revision_match"])
+            self.assertEqual(str(path),location+"/state")
+
+        legacy = exp.LEGACY_STATE_VOLUME
+        for labels in ((None,None), ("",""), ("tradingsim", ""), (None,"state")):
+            with self.subTest(labels=labels): probe(legacy,labels)
+        for kwargs in (
+            {"name":"some_unrelated_state","labels":("","")},
+            {"name":legacy+"x","labels":(None,None)},
+            {"name":legacy,"labels":("different_project","")},
+            {"name":legacy,"labels":("","different_volume")},
+            {"name":legacy,"labels":("",""),"driver":"remote"},
+            {"name":legacy,"labels":("",""),"opts":1},
+            {"name":legacy,"labels":("",""),"mount":"/other"},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(exp.ExportError,"state_volume_mismatch"):
+                probe(**kwargs)
+
     def test_archive_and_untrusted_marker_are_limited(self):
         self.assertIsNone(exp.image_identity(archive("build-identity.json",b"",tarfile.SYMTYPE)))
         self.assertIsNone(exp.image_identity(archive("../build-identity.json",b"{}")))

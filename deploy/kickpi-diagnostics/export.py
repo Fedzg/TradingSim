@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 WORKER = "/tradingsim-worker-1"
 PROJECT = "tradingsim"
+LEGACY_STATE_VOLUME = "tradingsim_state_windows_02c55c1"
 DOCKER_DATA = pathlib.Path("/var/lib/docker/volumes")
 OUTPUT = pathlib.Path("/run/tradingsim-diagnostics")
 STAMPS = ("0900", "1230", "1540", "1830", "2140")
@@ -264,8 +265,14 @@ def docker_snapshot():
     vol_name, driver, location, project_label, volume_label, opts = docker_fields(
         docker("volume", "inspect", "--format", VOLUME_FORMAT, named), 6)
     expected_path = DOCKER_DATA / named / "_data"
-    if (vol_name, driver, location, project_label, volume_label, opts) != (
-            named, "local", str(expected_path), PROJECT, "state", 0):
+    normal_labels = (project_label, volume_label) == (PROJECT, "state")
+    # Only the single preexisting KickPi migration volume may lack Compose labels.
+    # This still requires the fixed worker, exact mount, local Docker driver, no
+    # options or custom mount path, and no contradictory label.
+    pinned_legacy_labels = (named == LEGACY_STATE_VOLUME
+        and project_label in (None, "", PROJECT) and volume_label in (None, "", "state"))
+    if ((vol_name, driver, location, opts) != (named, "local", str(expected_path), 0)
+            or not (normal_labels or pinned_legacy_labels)):
         raise ExportError("state_volume_mismatch")
     revision, app = None, None
     try:

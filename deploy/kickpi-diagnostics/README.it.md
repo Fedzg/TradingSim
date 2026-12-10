@@ -68,7 +68,10 @@ di considerarlo; quando è più vecchio di 15 minuti o `status` non è `ok`, non
 La configurazione riconosciuta è un solo container chiamato `tradingsim-worker-1` con etichette Compose
 `tradingsim/worker`, un volume Docker locale Compose `tradingsim/state` senza mount speciali,
 montato in `/var/lib/tradingsim` e con i record nella sottodirectory `state`. Il percorso del volume
-è verificato sotto `/var/lib/docker/volumes`. Installazioni diverse non vengono lette per tentativi.
+è verificato sotto `/var/lib/docker/volumes`. L'unica eccezione è il volume locale già migrato `tradingsim_state_windows_02c55c1`,
+    selezionato esclusivamente dallo stesso mount del worker: solo per quel nome sono
+    ammesse etichette Compose mancanti (non etichette contraddittorie). Driver, percorso
+    canonico e opzioni restano vincolati. Installazioni diverse non vengono lette per tentativi.
 L'unità conserva il minimo accesso necessario per leggere i permessi del volume, limita tempi, memoria
 e rete; il socket è accessibile **solo** al servizio fisso. Non esegue comandi dentro il container:
 legge solo metadati Docker e la piccola risorsa app `/app/src/build-identity.json` come tar controllato
