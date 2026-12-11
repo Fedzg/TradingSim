@@ -39,18 +39,48 @@ export function fakeCharts(now: Date): Series[] {
   });
 }
 
+type StockInterval = "15Min" | "1Day";
+type StockBar = Omit<Candle, "v"> & { v: number };
+type StockBarsPage = { bars: Record<string, StockBar[]> | null; next_page_token?: string | null };
+const maxStockBarPages = 8;
+
+async function stockBars(mcp: Mcp, interval: StockInterval, now: Date) {
+  const start = new Date(+now - (interval === "15Min" ? 5 : 75) * 86400_000).toISOString();
+  const query = { symbols: universe.join(","), timeframe: interval, feed: "iex", start, limit: 10000 };
+  const bars: Record<string, Candle[]> = Object.create(null);
+  const seen = new Set<string>();
+  let pageToken: string | undefined;
+  for (let i = 0; i < maxStockBarPages; i++) {
+    const page = await payload<StockBarsPage>(mcp, "get_stock_bars", {
+      ...query, ...(pageToken === undefined ? {} : { page_token: pageToken }),
+    });
+    if (page.bars !== null && (!page.bars || typeof page.bars !== "object" || Array.isArray(page.bars)))
+      throw new McpError("get_stock_bars");
+    const receivedAt = new Date().toISOString();
+    for (const symbol of universe) {
+      if (!page.bars || !Object.hasOwn(page.bars, symbol)) continue;
+      const entries = page.bars[symbol];
+      if (!Array.isArray(entries)) throw new McpError("get_stock_bars");
+      // Keep the same trailing window even when a symbol spans pages.
+      // Do not reorder or silently deduplicate: strategy validation checks it.
+      bars[symbol] = [...(bars[symbol] ?? []), ...entries.map(b => ({ ...b, receivedAt }))].slice(-48);
+    }
+    const next = page.next_page_token;
+    if (next === undefined || next === null || next === "") return bars;
+    if (typeof next !== "string" || seen.has(next)) throw new McpError("get_stock_bars");
+    seen.add(next);
+    pageToken = next;
+  }
+  // An incomplete window must not be used to authorize Paper orders.
+  throw new McpError("get_stock_bars");
+}
+
 export class Market {
   constructor(private mcp: Mcp | undefined, private fake: boolean, private watchlist?: () => Promise<Series[]>, private monitor?: (item:{symbol:string;ticker:string;series?:string})=>Promise<Series>) {}
 
   async charts(now: Date): Promise<Series[]> {
     if (this.fake) return fakeCharts(now);
-    const stocks = Promise.allSettled((["15Min", "1Day"] as const).map(async interval => {
-      const since = new Date(+now - (interval === "15Min" ? 5 : 75) * 86400_000).toISOString();
-      type Bar = Omit<Candle, "v"> & { v: number };
-      return payload<{ bars: Record<string, Bar[]> }>(this.mcp!, "get_stock_bars", {
-        symbols: universe.join(","), timeframe: interval, feed: "iex", start: since, limit: 10000,
-      }).then(data=>({...data,receivedAt:new Date().toISOString()}));
-    }));
+    const stocks = Promise.allSettled((["15Min", "1Day"] as const).map(interval => stockBars(this.mcp!, interval, now)));
     const extras = Promise.all([["USOIL", "CL=F"], ["GBP/USD", "GBPUSD=X"]].map(async ([symbol, ticker]) => {
       if (this.monitor) return this.monitor({symbol,ticker,series:symbol==="USOIL"?"riferimento WTI continuo":undefined});
       const source = `Yahoo Finance ${ticker}` + (symbol === "USOIL" ? ", futures NYMEX WTI front-month continuo" : "");
@@ -65,13 +95,7 @@ export class Market {
       const intervalErrors: Series["intervalErrors"] = {};
       const bars = (index: number, interval: "15Min" | "1Day") => {
         const result = results[index];
-        if (result.status === "fulfilled") {
-          const data = result.value.bars;
-          if (data && typeof data === "object" && !Array.isArray(data)) {
-            if (!(symbol in data)) return [];
-            if (Array.isArray(data[symbol])) return data[symbol].slice(-48).map(b=>({...b,receivedAt:result.value.receivedAt}));
-          }
-        }
+        if (result.status === "fulfilled") return result.value[symbol] ?? [];
         intervalErrors[interval] = "errore del feed IEX";
         return [];
       };
