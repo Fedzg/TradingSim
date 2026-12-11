@@ -18,7 +18,7 @@ const titles = {
 
 const sections = new Set(["IN BREVE", "MERCATO", "INDICI", "FOREX", "CRIPTO", "NOTIZIE", "MOTIVAZIONE",
   "ESITO", "OPERAZIONI", "PERCHÉ", "PROSSIMO CONTROLLO", "POSIZIONI", "ORDINI", "SCENARI", "RISCHI", "Esito della sveglia", "Sessione USA", "Segnali da monitorare",
-  "GOLD", "MATERIE PRIME", "FOREX E MACRO", "Solo informativo · nessun ordine previsto", "Conto Paper", "Ordini Paper attivi", "Notizie con possibile impatto Paper", "Filtri d’ingresso", "Ordini bloccati prima dell’invio"]);
+  "GOLD", "MATERIE PRIME", "FOREX E MACRO", "FONTI UFFICIALI", "Solo informativo · nessun ordine previsto", "Conto Paper", "Ordini Paper attivi", "Notizie con possibile impatto Paper", "Filtri d’ingresso", "Ordini bloccati prima dell’invio"]);
 const modernSections = new Set(["Operazioni Paper della giornata", "Conto e posizioni Paper",
   "Decisioni e problemi registrati fino al riepilogo", "Aggiunto alla watchlist. Solo monitoraggio."]);
 const resultLine = /^(Stato: |Breakout confermato: |Ingresso bloccato dai limiti|Approvato dal revisore: |Respinto dal revisore: |↑ Possibile rialzo|↓ Possibile ribasso)/u;
