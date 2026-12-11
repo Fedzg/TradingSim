@@ -1,5 +1,6 @@
 import { enqueue, outboxId } from "./chat";
 import { verifyEvents } from "./event-news";
+import { officialBriefingSources } from "./briefing-sources";
 import type { NewsAnalysis } from "./agents";
 import { pct, rsi14 } from "./indicators";
 import { MonitorFeeds, freshness, quoteQuality, type Quote } from "./monitor-feeds";
@@ -72,8 +73,7 @@ function untimedMetal(quote: Quote, label: string, price: string) {
 }
 
 const macro = /\b(gold|silver|bullion|crude|oil|opec|federal reserve|fed|inflation|cpi|payrolls?|employment|dollar|treasury|central bank|geopolitic\w*|sanctions?|ceasefire|oil inventories)\b/i;
-async function headlines(state: State, now: Date) {
-  const news = await state.read<News>("news.json");
+async function headlines(state: State, now: Date, news: News | undefined) {
   if (!news || news.error || !news.lastSuccess || !(+now-Date.parse(news.lastSuccess) <= 30*60_000)) return ["Cache notizie non verificabile."];
   const articles = news.articles.filter(a => macro.test(a.title+" "+a.summary) && /^https:\/\//.test(a.link) &&
     URL.canParse(a.link) && new URL(a.link).pathname!=="/" && Date.parse(a.published) <= +now && +now-Date.parse(a.published) <= 48*3600_000);
@@ -105,6 +105,7 @@ export async function buildGoldReport(state: State, now: Date, fake: boolean) {
   const next: string[] = [];
   const selected: Record<string,string> = {};
   const previous = await state.read<Record<string,string>>("gold-contracts.json") ?? {};
+  const news = await state.read<News>("news.json");
   let section = "";
   for (const row of rows) {
     if (row.name === "Gold CFD" && !row.symbols.length) continue;
@@ -153,18 +154,22 @@ export async function buildGoldReport(state: State, now: Date, fake: boolean) {
       continue;
     }
     if(q.observationDate){
-      text.push(label+" · "+q.symbol+" · "+q.regularMarketPrice.toFixed(2)+"% · osservazione giornaliera FRED del "+q.observationDate+". Pubblicazione successiva alla rilevazione.");
+      text.push(label+" · "+q.symbol+" · "+q.regularMarketPrice.toFixed(2)+"% · osservazione giornaliera FRED del "+q.observationDate+". Ora di pubblicazione non verificata.");
       continue;
     }
     const age = +now-q.regularMarketTime*1000;
     const stamp = new Date(q.regularMarketTime*1000).toISOString();
     const maxAge = (q.observationDate ? freshness.daily : row.exchange ? freshness.futures : row.name.startsWith("XA") ? freshness.spot : freshness.forex)*60_000;
-    const delay = quoteQuality(q,now,maxAge);
+    const ageMinutes = Math.floor(age / 60_000);
+    const quality = quoteQuality(q,now,maxAge);
+    const delay = q.provider?.startsWith("Twelve Data")
+      ? `età del timestamp ${ageMinutes < 1 ? "<1 min" : ageMinutes + " min"}; ${quality}`
+      : quality;
     const withinWindow = q.sessionStart && q.sessionEnd && q.sessionStart*1000<=+now && +now<q.sessionEnd*1000 &&
       q.regularMarketTime>=q.sessionStart;
     const session = age <= 20*60_000 && q.marketState === "REGULAR" ? "aperta secondo il feed" :
       q.marketState === "CLOSED" ? "chiusa secondo il feed" : withinWindow ? "finestra di seduta; apertura non confermata" : "sessione non verificabile";
-    text.push(`${label} · ${q.provider ?? "Yahoo"} ${q.symbol} · ${price(q.regularMarketPrice)} ${row.name.includes("10Y") ? "%" : q.currency ?? ""} · ${q.observationDate ?? stamp} · ${delay} · ${session}`);
+    text.push(`${label} · ${q.provider ?? "Yahoo"} ${q.symbol} · ${price(q.regularMarketPrice)} ${row.name === "DXY" ? "punti" : q.currency ?? ""} · ${q.observationDate ?? stamp} · ${delay} · ${session}`);
     if (q.provider === "goldApi.dev" && q.receivedAt) text.push("Risposta goldApi.dev ricevuta " + q.receivedAt + ".");
     if (q.continuous) text.push("Serie continua indicativa. Contratto attivo e scadenza non verificati.");
     if (q.bid && q.ask) text.push("Bid/ask "+fmt(q.bid)+"/"+fmt(q.ask));
@@ -206,7 +211,8 @@ export async function buildGoldReport(state: State, now: Date, fake: boolean) {
     }
   }
   if (!text.some(line => line.startsWith("VWAP seduta"))) text.splice(text.indexOf("MATERIE PRIME")-1,0,"VWAP seduta non verificabile.");
-  text.push("", "NOTIZIE", ...await headlines(state,now),
+  text.push("", "NOTIZIE", ...await headlines(state,now,news),
+    "", ...officialBriefingSources(news, now),
     "", "PROSSIMO CONTROLLO", ...(next.length ? next : ["Verificare nuovi prezzi, sessioni e livelli dell’oro."]),
     "", "OPERAZIONI", "Nessun ordine inviato: briefing informativo.");
   return { text:text.join("\n"), contracts:{...previous,...selected}, selected };
